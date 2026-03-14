@@ -13,11 +13,11 @@ export function Header() {
         </div>
 
         <nav className="hidden sm:flex items-center gap-6 text-sm text-muted-foreground">
-          <a href="#calculator" className="hover:text-foreground transition-colors">Calculator</a>
-          <a href="#portfolio" className="hover:text-foreground transition-colors">Portfolio</a>
-          <a href="#dashboard" className="hover:text-foreground transition-colors">Dashboard</a>
-          <a href="#projection" className="hover:text-foreground transition-colors">Projection</a>
-          <a href="#variants" className="hover:text-foreground transition-colors">FIRE Spectrum</a>
+              <a href="#portfolio"   className="hover:text-foreground transition-colors">Portfolio</a>
+                  <a href="#calculator" className="hover:text-foreground transition-colors">Calculator</a>
+                  <a href="#projection" className="hover:text-foreground transition-colors">Projection</a>
+                  <a href="#dashboard"  className="hover:text-foreground transition-colors">Dashboard</a>
+                  <a href="#variants"   className="hover:text-foreground transition-colors">FIRE Spectrum</a>
         </nav>
 
         <div className="flex items-center gap-3 shrink-0">

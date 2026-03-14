@@ -1,42 +1,130 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { ProjectionRow } from "@/types";
 import { useCurrency } from "@/lib/currency-context";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { ChevronDown, ChevronUp, AlertTriangle, TrendingUp, TrendingDown } from "lucide-react";
 
+// ── Props ─────────────────────────────────────────────────────────────────────
 interface CorpusProjectionProps {
-  rows: ProjectionRow[];
+  startCorpus: number;        // total portfolio value in INR
+  startAge: number;           // current age
   targetRetirementAge: number;
+  annualInvestment: number;   // total SIPs × 12, INR
+  baseReturnRate: number;     // expectedAnnualReturn (%)
+  inflationRate: number;
+  monthlyExpenses: number;    // INR
 }
 
-export function CorpusProjection({ rows, targetRetirementAge }: CorpusProjectionProps) {
+// ── Internal row recompute ────────────────────────────────────────────────────
+function computeRows(
+  startCorpus: number,
+  startAge: number,
+  targetRetirementAge: number,
+  annualInvestment: number,
+  inflationRate: number,
+  monthlyExpenses: number,
+  returnOverrides: Record<number, number>,
+  baseReturnRate: number,
+  lifeExpectancy = 85,
+): ProjectionRow[] {
+  let corpus = startCorpus;
+  const baseAnnualExpense = monthlyExpenses * 12;
+  const rows: ProjectionRow[] = [];
+  let hitZero = false;
+
+  for (let age = startAge; age <= lifeExpectancy; age++) {
+    if (hitZero) break;
+    const yearsFromNow = age - startAge;
+    const isRetired    = age > targetRetirementAge;
+    const annualExpense = baseAnnualExpense * Math.pow(1 + inflationRate / 100, yearsFromNow);
+    const inv           = isRetired ? 0 : annualInvestment;
+    const effectiveRate = returnOverrides[age] ?? baseReturnRate;
+    const annualReturn  = corpus * (effectiveRate / 100);
+
+    corpus = Math.max(0, corpus + annualReturn + inv - (isRetired ? annualExpense : 0));
+
+    const isCorpusDepleted = corpus === 0 && isRetired;
+    if (isCorpusDepleted) hitZero = true;
+
+    rows.push({
+      age,
+      annualExpense,
+      annualInvestment: inv,
+      returnRate: effectiveRate,
+      annualReturn,
+      yearEndCorpusBefore: !isRetired ? corpus : null,
+      yearEndCorpusAfter:  isRetired  ? corpus : null,
+      isRetirementBoundary: age === targetRetirementAge,
+      isCorpusDepleted,
+    });
+  }
+  return rows;
+}
+
+// ── Component ─────────────────────────────────────────────────────────────────
+export function CorpusProjection({
+  startCorpus,
+  startAge,
+  targetRetirementAge,
+  annualInvestment,
+  baseReturnRate,
+  inflationRate,
+  monthlyExpenses,
+}: CorpusProjectionProps) {
   const [expanded, setExpanded] = useState(false);
   const { fmt } = useCurrency();
 
-  const depleted = rows.find((r) => r.isCorpusDepleted);
-  const retirementRow = rows.find((r) => r.isRetirementBoundary);
+  // Per-age return % overrides — user can edit any cell in the table
+  const [returnOverrides, setReturnOverrides] = useState<Record<number, number>>({});
+
+  const rows = useMemo(
+    () =>
+      computeRows(
+        startCorpus,
+        startAge,
+        targetRetirementAge,
+        annualInvestment,
+        inflationRate,
+        monthlyExpenses,
+        returnOverrides,
+        baseReturnRate,
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      startCorpus, startAge, targetRetirementAge, annualInvestment,
+      baseReturnRate, inflationRate, monthlyExpenses,
+      // serialise overrides so useMemo detects changes
+      JSON.stringify(returnOverrides),
+    ],
+  );
+
+  function setOverride(age: number, value: string) {
+    const v = parseFloat(value);
+    if (isNaN(v)) return;
+    setReturnOverrides((prev) => ({ ...prev, [age]: v }));
+  }
+
+  const depleted       = rows.find((r) => r.isCorpusDepleted);
+  const retirementRow  = rows.find((r) => r.isRetirementBoundary);
   const retirementCorpus = retirementRow?.yearEndCorpusBefore ?? 0;
 
   const accumulationRows = rows.filter((r) => r.yearEndCorpusBefore !== null);
-  const decumulationRows = rows.filter((r) => r.yearEndCorpusAfter !== null);
+  const decumulationRows = rows.filter((r) => r.yearEndCorpusAfter  !== null);
 
-  // Cut off table after first depletion — no need to show repeating zero rows
-  const firstDepletedIdx = rows.findIndex((r) => r.isCorpusDepleted);
-  const displayRows = firstDepletedIdx === -1 ? rows : rows.slice(0, firstDepletedIdx + 1);
-
-  // How many years the corpus lasts in decumulation
   const corpusDurationYears = depleted
     ? depleted.age - targetRetirementAge
     : decumulationRows.length;
 
-  const finalDisplayRow = displayRows[displayRows.length - 1];
+  const finalRow = rows[rows.length - 1];
+  const hasOverrides = Object.keys(returnOverrides).length > 0;
 
   return (
-    <Card className="overflow-hidden">
+    <Card className="overflow-hidden" id="projection">
       <CardHeader className="pb-4">
         <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
           <div>
@@ -44,7 +132,10 @@ export function CorpusProjection({ rows, targetRetirementAge }: CorpusProjection
               Year-by-Year Corpus Projection
             </CardTitle>
             <p className="text-sm text-muted-foreground mt-1">
-              How your portfolio grows before retirement and how long it lasts after
+              How your portfolio grows before retirement and how long it lasts after.{" "}
+              <span className="text-primary/80 font-medium">
+                Click any &ldquo;Return %&rdquo; cell to edit that year&apos;s rate.
+              </span>
             </p>
           </div>
 
@@ -66,7 +157,7 @@ export function CorpusProjection({ rows, targetRetirementAge }: CorpusProjection
                   Lasts {corpusDurationYears} yrs post-retirement
                 </Badge>
                 <Badge variant="outline" className="bg-blue-50 text-blue-700 border-blue-200 text-xs">
-                  Age 85 balance: {fmt(finalDisplayRow.yearEndCorpusAfter ?? 0)}
+                  Age 85 balance: {fmt(finalRow?.yearEndCorpusAfter ?? 0)}
                 </Badge>
               </>
             )}
@@ -93,56 +184,64 @@ export function CorpusProjection({ rows, targetRetirementAge }: CorpusProjection
       </CardHeader>
 
       <CardContent className="px-0 pt-0">
-        {/* Toggle button */}
-        <div className="px-6 pb-3">
+        {/* Toggle + reset */}
+        <div className="px-6 pb-3 flex gap-2">
           <Button
             variant="outline"
             size="sm"
             onClick={() => setExpanded((v) => !v)}
-            className="w-full text-muted-foreground hover:text-foreground"
+            className="flex-1 text-muted-foreground hover:text-foreground"
           >
             {expanded ? (
-              <>
-                <ChevronUp className="h-4 w-4 mr-2" />
-                Hide detailed table ({displayRows.length} rows)
-              </>
+              <><ChevronUp className="h-4 w-4 mr-2" />Hide detailed table ({rows.length} rows)</>
             ) : (
-              <>
-                <ChevronDown className="h-4 w-4 mr-2" />
-                Show detailed table ({displayRows.length} rows)
-              </>
+              <><ChevronDown className="h-4 w-4 mr-2" />Show detailed table ({rows.length} rows)</>
             )}
           </Button>
+          {hasOverrides && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setReturnOverrides({})}
+              className="text-xs text-muted-foreground"
+            >
+              Reset rates
+            </Button>
+          )}
         </div>
 
         {expanded && (
           <div className="overflow-x-auto">
             <div className="max-h-[520px] overflow-y-auto">
-              <table className="w-full text-xs border-collapse min-w-[700px]">
+              <table className="w-full text-xs border-collapse min-w-[760px]">
                 <thead className="sticky top-0 z-10 bg-background border-b">
                   <tr>
-                    <th className="text-left font-semibold text-muted-foreground px-4 py-2 w-14">Age</th>
+                    <th className="text-left font-semibold text-muted-foreground px-4 py-2 w-12">Age</th>
                     <th className="text-right font-semibold text-muted-foreground px-3 py-2">
                       Annual Expense
                       <span className="block text-[10px] font-normal opacity-50">not deducted pre-retirement</span>
                     </th>
-                    <th className="text-right font-semibold text-muted-foreground px-3 py-2">
-                      Annual Investment
+                    <th className="text-right font-semibold text-muted-foreground px-3 py-2">Annual Investment</th>
+                    <th className="text-center font-semibold text-primary px-3 py-2 w-24">
+                      Return %
+                      <span className="block text-[10px] font-normal text-muted-foreground">editable</span>
                     </th>
-                    <th className="text-right font-semibold text-muted-foreground px-3 py-2">
-                      Return on Corpus
-                    </th>
-                    <th className="text-right font-semibold text-emerald-700 px-3 py-2">
-                      Corpus (Pre-Retirement)
-                    </th>
-                    <th className="text-right font-semibold text-orange-700 px-3 py-2">
-                      Corpus (Post-Retirement)
-                    </th>
+                    <th className="text-right font-semibold text-muted-foreground px-3 py-2">Return (₹)</th>
+                    <th className="text-right font-semibold text-emerald-700 px-3 py-2">Corpus (Pre-Ret.)</th>
+                    <th className="text-right font-semibold text-orange-700 px-3 py-2">Corpus (Post-Ret.)</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {displayRows.map((row) => (
-                    <ProjectionTableRow key={row.age} row={row} fmt={fmt} targetRetirementAge={targetRetirementAge} />
+                  {rows.map((row) => (
+                    <ProjectionTableRow
+                      key={row.age}
+                      row={row}
+                      fmt={fmt}
+                      targetRetirementAge={targetRetirementAge}
+                      overrideValue={returnOverrides[row.age] ?? null}
+                      isOverridden={row.age in returnOverrides}
+                      onReturnChange={(v) => setOverride(row.age, v)}
+                    />
                   ))}
                 </tbody>
               </table>
@@ -150,7 +249,8 @@ export function CorpusProjection({ rows, targetRetirementAge }: CorpusProjection
 
             <p className="text-xs text-muted-foreground px-6 pt-3 pb-1">
               Annual Expense is inflation-adjusted each year. During accumulation, expenses are covered by your
-              salary — only post-retirement withdrawals reduce the corpus. Returns are compounded annually.
+              salary — only post-retirement withdrawals reduce the corpus. Edit any &ldquo;Return %&rdquo; cell
+              to model a conservative rate (e.g. lower % after age 50 for FDs). Returns are compounded annually.
             </p>
           </div>
         )}
@@ -159,16 +259,45 @@ export function CorpusProjection({ rows, targetRetirementAge }: CorpusProjection
   );
 }
 
+// ── Table row ─────────────────────────────────────────────────────────────────
 function ProjectionTableRow({
   row,
   fmt,
   targetRetirementAge,
+  overrideValue,
+  isOverridden,
+  onReturnChange,
 }: {
   row: ProjectionRow;
   fmt: (n: number) => string;
   targetRetirementAge: number;
+  overrideValue: number | null;
+  isOverridden: boolean;
+  onReturnChange: (v: string) => void;
 }) {
   const isRetired = row.yearEndCorpusAfter !== null;
+
+  const ReturnInput = (
+    <div className="flex items-center justify-center gap-0.5">
+      <Input
+        type="number"
+        min={0}
+        max={50}
+        step={0.5}
+        defaultValue={row.returnRate}
+        key={`${row.age}-${isOverridden ? "ov" : "base"}`}
+        onBlur={(e) => onReturnChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+        }}
+        className={`h-6 w-14 text-center text-xs px-1 border-dashed ${
+          isOverridden ? "border-primary text-primary font-semibold" : "text-muted-foreground"
+        }`}
+        title="Edit return % for this year"
+      />
+      <span className="text-[10px] text-muted-foreground">%</span>
+    </div>
+  );
 
   if (row.isRetirementBoundary) {
     return (
@@ -177,15 +306,15 @@ function ProjectionTableRow({
           <td className="px-4 py-2 font-semibold text-emerald-700">{row.age}</td>
           <td className="px-3 py-2 text-right text-muted-foreground">{fmt(row.annualExpense)}</td>
           <td className="px-3 py-2 text-right text-emerald-700">{fmt(row.annualInvestment)}</td>
+          <td className="px-3 py-2">{ReturnInput}</td>
           <td className="px-3 py-2 text-right text-emerald-700">{fmt(row.annualReturn)}</td>
           <td className="px-3 py-2 text-right font-semibold text-emerald-700">
             {row.yearEndCorpusBefore !== null ? fmt(row.yearEndCorpusBefore) : "—"}
           </td>
           <td className="px-3 py-2 text-right text-muted-foreground">—</td>
         </tr>
-        {/* Retirement boundary separator */}
         <tr>
-          <td colSpan={6} className="px-4 py-2 bg-gradient-to-r from-orange-100 to-orange-50 border-y border-orange-200">
+          <td colSpan={7} className="px-4 py-2 bg-gradient-to-r from-orange-100 to-orange-50 border-y border-orange-200">
             <span className="text-xs font-semibold text-orange-700 flex items-center gap-1.5">
               <TrendingDown className="h-3 w-3" />
               Retired at age {targetRetirementAge} — withdrawals begin from corpus
@@ -203,15 +332,16 @@ function ProjectionTableRow({
           <td className="px-4 py-2 font-semibold text-red-700">{row.age}</td>
           <td className="px-3 py-2 text-right text-red-500">{fmt(row.annualExpense)}</td>
           <td className="px-3 py-2 text-right text-muted-foreground">—</td>
+          <td className="px-3 py-2">{ReturnInput}</td>
           <td className="px-3 py-2 text-right text-red-400">{fmt(0)}</td>
           <td className="px-3 py-2 text-right text-muted-foreground">—</td>
           <td className="px-3 py-2 text-right font-semibold text-red-700">{fmt(0)} ⚠️</td>
         </tr>
         <tr>
-          <td colSpan={6} className="px-4 py-3 bg-red-50 border-y border-red-200">
+          <td colSpan={7} className="px-4 py-3 bg-red-50 border-y border-red-200">
             <span className="text-xs font-semibold text-red-700 flex items-center gap-1.5">
               <AlertTriangle className="h-3 w-3 shrink-0" />
-              Corpus depleted at age {row.age} — to fix this, increase monthly investments or reduce retirement expenses
+              Corpus depleted at age {row.age} — increase monthly investments or reduce retirement expenses
             </span>
           </td>
         </tr>
@@ -219,7 +349,6 @@ function ProjectionTableRow({
     );
   }
 
-  // Amber caution zone: corpus covers fewer than 3 years of current annual expenses
   const isLowCorpus =
     isRetired &&
     row.yearEndCorpusAfter !== null &&
@@ -232,11 +361,11 @@ function ProjectionTableRow({
       : "hover:bg-orange-50/60 border-b border-orange-50"
     : "hover:bg-emerald-50/40 border-b border-emerald-50/50";
 
-  const corpusAfterColor = isLowCorpus ? "text-amber-600" : "text-orange-700";
-
   return (
     <tr className={rowBg}>
-      <td className={`px-4 py-1.5 font-medium ${isRetired ? (isLowCorpus ? "text-amber-700" : "text-orange-700") : "text-emerald-700"}`}>
+      <td className={`px-4 py-1.5 font-medium ${
+        isRetired ? (isLowCorpus ? "text-amber-700" : "text-orange-700") : "text-emerald-700"
+      }`}>
         {row.age}
         {isLowCorpus && <span className="ml-1 text-amber-500 text-[10px]">⚠</span>}
       </td>
@@ -244,7 +373,12 @@ function ProjectionTableRow({
       <td className={`px-3 py-1.5 text-right ${isRetired ? "text-muted-foreground" : "text-foreground"}`}>
         {isRetired ? "—" : fmt(row.annualInvestment)}
       </td>
-      <td className={`px-3 py-1.5 text-right ${isRetired ? (isLowCorpus ? "text-amber-500" : "text-orange-600") : "text-emerald-600"}`}>
+      <td className="px-3 py-1.5">{ReturnInput}</td>
+      <td className={`px-3 py-1.5 text-right ${
+        isRetired
+          ? isLowCorpus ? "text-amber-500" : "text-orange-600"
+          : "text-emerald-600"
+      }`}>
         {fmt(row.annualReturn)}
       </td>
       <td className="px-3 py-1.5 text-right">
@@ -256,7 +390,7 @@ function ProjectionTableRow({
       </td>
       <td className="px-3 py-1.5 text-right">
         {row.yearEndCorpusAfter !== null ? (
-          <span className={`font-medium ${corpusAfterColor}`}>
+          <span className={`font-medium ${isLowCorpus ? "text-amber-600" : "text-orange-700"}`}>
             {fmt(row.yearEndCorpusAfter)}
           </span>
         ) : (

@@ -2,7 +2,7 @@
 
 import { useState, useMemo } from "react";
 import { Asset, RetirementGoal } from "@/types";
-import { calculateFire, calculateFireVariants, generateRetirementProjection } from "@/lib/fire-calculator";
+import { calculateFire, calculateFireVariants } from "@/lib/fire-calculator";
 import { FireDashboard } from "@/components/dashboard/fire-dashboard";
 import { CorpusProjection } from "@/components/dashboard/corpus-projection";
 import { PortfolioForm } from "@/components/portfolio/portfolio-form";
@@ -26,8 +26,8 @@ const DEFAULT_GOAL: RetirementGoal = {
   inflationRate: 6,
   safeWithdrawalRate: 4,
   sips: [
-    { id: "sip1", name: "Mutual Fund SIP",  amount: 15000 },
-    { id: "sip2", name: "PPF Contribution", amount: 12500 },
+    { id: "sip1", name: "Mutual Fund SIP",  amount: 15000, returnRate: 12  },
+    { id: "sip2", name: "PPF Contribution", amount: 12500, returnRate: 7.1 },
   ],
   expectedAnnualReturn: 10,
 };
@@ -41,34 +41,21 @@ export default function Home() {
   function updateAsset(updated: Asset)   { setAssets((p) => p.map((a) => a.id === updated.id ? updated : a)); setEditingAsset(null); }
   function removeAsset(id: string)       { setAssets((p) => p.filter((a) => a.id !== id)); if (editingAsset?.id === id) setEditingAsset(null); }
 
-  const fireResult        = useMemo(() => calculateFire(assets, goal),                    [assets, goal]);
-  const fireVariants      = useMemo(() => calculateFireVariants(assets, goal),            [assets, goal]);
-  const projectionRows    = useMemo(() => generateRetirementProjection(assets, goal, 85), [assets, goal]);
+  const fireResult   = useMemo(() => calculateFire(assets, goal),         [assets, goal]);
+  const fireVariants = useMemo(() => calculateFireVariants(assets, goal), [assets, goal]);
+
+  // Derived inputs for corpus projection
+  const startCorpus     = assets.reduce((s, a) => s + a.currentValue, 0);
+  const annualInvestment = goal.sips.reduce((s, sip) => s + sip.amount, 0) * 12;
 
   return (
     <main className="max-w-6xl mx-auto px-4 py-10 space-y-14">
 
-      {/* ── Section 1: FIRE Calculator (full width) ── */}
-      <section id="calculator">
-        <SectionHeader
-          title="FIRE Calculator"
-          subtitle="Set your goals — the dashboard below updates as you type"
-        />
-        <FireCalculator
-          goal={goal}
-          onChange={setGoal}
-          fireNumber={fireResult.fireNumber}
-          simpleFireNumber={fireResult.simpleFireNumber}
-        />
-      </section>
-
-      <Separator />
-
-      {/* ── Section 2: Portfolio Tracker (full width, form + table side-by-side inside) ── */}
+      {/* ── Section 1: Portfolio Tracker ── */}
       <section id="portfolio">
         <SectionHeader
           title="Portfolio Tracker"
-          subtitle="Your assets — affects your progress % and starting corpus, but not your FIRE number"
+          subtitle="Add your holdings — drives your FIRE progress % and the starting corpus in projections"
         />
         <div className="grid grid-cols-1 lg:grid-cols-[2fr_3fr] gap-6">
           <PortfolioForm
@@ -87,32 +74,53 @@ export default function Home() {
 
       <Separator />
 
-      {/* ── Section 3: FIRE Dashboard (results, full width) ── */}
+      {/* ── Section 2: FIRE Calculator ── */}
+      <section id="calculator">
+        <SectionHeader
+          title="FIRE Calculator"
+          subtitle="Set your goals and monthly investments — all sections below update as you type"
+        />
+        <FireCalculator
+          goal={goal}
+          onChange={setGoal}
+          fireNumber={fireResult.fireNumber}
+          simpleFireNumber={fireResult.simpleFireNumber}
+        />
+      </section>
+
+      <Separator />
+
+      {/* ── Section 3: Retirement Corpus Tracker ── */}
+      <section id="projection">
+        <SectionHeader
+          title="Retirement Corpus Tracker"
+          subtitle="Year-by-year view using your portfolio + calculator inputs. Edit any Return % cell to model conservative rates."
+        />
+        <CorpusProjection
+          startCorpus={startCorpus}
+          startAge={goal.currentAge}
+          targetRetirementAge={goal.targetRetirementAge}
+          annualInvestment={annualInvestment}
+          baseReturnRate={goal.expectedAnnualReturn}
+          inflationRate={goal.inflationRate}
+          monthlyExpenses={goal.monthlyExpenses}
+        />
+      </section>
+
+      <Separator />
+
+      {/* ── Section 4: FIRE Dashboard ── */}
       <section id="dashboard">
         <SectionHeader
           title="Your FIRE Dashboard"
-          subtitle="Calculated from your goals and portfolio — your retirement timeline at a glance"
+          subtitle="Combines your portfolio value and calculator goals — your retirement timeline at a glance"
         />
         <FireDashboard result={fireResult} currentAge={goal.currentAge} />
       </section>
 
       <Separator />
 
-      {/* ── Section 4: Corpus Projection (full width) ── */}
-      <section id="projection">
-        <SectionHeader
-          title="Retirement Corpus Tracker"
-          subtitle="Year-by-year view — how your corpus grows before retirement and how long it lasts after"
-        />
-        <CorpusProjection
-          rows={projectionRows}
-          targetRetirementAge={goal.targetRetirementAge}
-        />
-      </section>
-
-      <Separator />
-
-      {/* ── Section 5: FIRE Spectrum (full width) ── */}
+      {/* ── Section 5: FIRE Spectrum ── */}
       <section id="variants">
         <SectionHeader
           title="FIRE Spectrum"

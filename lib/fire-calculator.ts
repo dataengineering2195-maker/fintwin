@@ -224,6 +224,7 @@ export function generateRetirementProjection(
       age,
       annualExpense,
       annualInvestment: inv,
+      returnRate: goal.expectedAnnualReturn,
       annualReturn,
       yearEndCorpusBefore: !isRetired ? corpus : null,
       yearEndCorpusAfter:  isRetired  ? corpus : null,

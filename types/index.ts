@@ -11,8 +11,9 @@ export interface Asset {
 /** A single systematic investment / SIP entry */
 export interface SIPEntry {
   id: string;
-  name: string;    // e.g. "Zerodha MF SIP", "PPF", "NPS"
-  amount: number;  // INR per month
+  name: string;       // e.g. "Zerodha MF SIP", "PPF", "NPS"
+  amount: number;     // INR per month
+  returnRate: number; // expected annual return %, e.g. 12
 }
 
 export interface RetirementGoal {
@@ -61,6 +62,7 @@ export interface ProjectionRow {
   age: number;
   annualExpense: number;              // INR, inflation-adjusted
   annualInvestment: number;           // INR, 0 after retirement
+  returnRate: number;                 // effective annual return % used this year
   annualReturn: number;               // INR, corpus × return% that year
   yearEndCorpusBefore: number | null; // null during decumulation phase
   yearEndCorpusAfter:  number | null; // null during accumulation phase
